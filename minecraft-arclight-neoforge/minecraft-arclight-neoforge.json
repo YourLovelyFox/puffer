@@ -1,0 +1,214 @@
+{
+  "type": "minecraft-java",
+  "display": "Arclight (NeoForge) - Minecraft",
+  "icon": "minecraft-java",
+  "data": {
+    "eula": {
+      "type": "boolean",
+      "value": false,
+      "display": "EULA Agreement (true/false)",
+      "desc": "Do you (or the server owner) agree to the Minecraft EULA? https://aka.ms/MinecraftEULA",
+      "required": true,
+      "userEdit": true
+    },
+    "ip": {
+      "type": "string",
+      "value": "0.0.0.0",
+      "display": "IP",
+      "desc": "What IP to bind the server to",
+      "required": true,
+      "userEdit": false
+    },
+    "javaversion": {
+      "type": "string",
+      "value": "21",
+      "display": "Java Version",
+      "desc": "Java major version to use. This Arclight NeoForge build targets Minecraft 1.21.1 and requires Java 21.",
+      "required": true,
+      "userEdit": true
+    },
+    "memory": {
+      "type": "integer",
+      "value": 2048,
+      "display": "Memory (MB)",
+      "desc": "How much memory in MB to allocate to the Java Heap",
+      "required": true,
+      "userEdit": false
+    },
+    "motd": {
+      "type": "string",
+      "value": "An Arclight (NeoForge) Server\\n\\u00A79 hosted on PufferPanel",
+      "display": "MOTD message of the day",
+      "desc": "This is the message that is displayed in the server list of the client, below the name. The MOTD does support color and formatting codes.",
+      "required": true,
+      "userEdit": true
+    },
+    "neoforgeversion": {
+      "type": "string",
+      "value": "21.1.267",
+      "display": "NeoForge Version (unsupported pin)",
+      "desc": "NeoForge version to force under Arclight. Default 21.1.267. This is unsupported: Arclight 1.0.2-SNAPSHOT-a3e2991 officially bundles NeoForge 21.1.264. The template installs the requested NeoForge, patches Arclight's installer.json, and reapplies the FAQ args-file swap before every start.",
+      "required": true,
+      "userEdit": true
+    },
+    "port": {
+      "type": "integer",
+      "value": 25565,
+      "display": "Port",
+      "desc": "What port to bind the server to",
+      "required": true,
+      "userEdit": false
+    },
+    "version": {
+      "type": "string",
+      "value": "1.0.2-SNAPSHOT-a3e2991",
+      "display": "Arclight Version",
+      "desc": "Arclight NeoForge build id, for example 1.0.2-SNAPSHOT-a3e2991. Other FeudalKings (Minecraft 1.21.1) NeoForge snapshot builds from the official files API can be typed in the same form.",
+      "required": true,
+      "userEdit": true
+    }
+  },
+  "groups": [
+    {
+      "display": "General",
+      "description": "General settings for the Arclight NeoForge server",
+      "variables": [
+        "eula",
+        "memory",
+        "ip",
+        "port",
+        "motd",
+        "version",
+        "neoforgeversion",
+        "javaversion"
+      ],
+      "order": 1
+    }
+  ],
+  "install": [
+    {
+      "type": "javadl",
+      "if": "javaversion != '' && env == 'host'",
+      "version": "${javaversion}"
+    },
+    {
+      "type": "download",
+      "files": [
+        "https://files.hypertention.cn/v1/files/arclight/branches/FeudalKings/versions-snapshot/${version}/neoforge",
+        "https://maven.neoforged.net/releases/net/neoforged/neoforge/${neoforgeversion}/neoforge-${neoforgeversion}-installer.jar"
+      ]
+    },
+    {
+      "type": "writefile",
+      "target": "rename-arclight.sh",
+      "text": "#!/bin/sh\nset -e\nif [ -f arclight.jar ]; then\n  echo \"arclight.jar already present\"\n  exit 0\nfi\nif [ -f neoforge ]; then\n  mv neoforge arclight.jar\nelif [ -f neoforge.jar ]; then\n  mv neoforge.jar arclight.jar\nelse\n  jar=$(ls -1 arclight-neoforge-*.jar 2>/dev/null | head -n 1 || true)\n  if [ -z \"$jar\" ]; then\n    echo \"Could not find the downloaded Arclight jar.\" >&2\n    ls -la >&2 || true\n    exit 1\n  fi\n  mv \"$jar\" arclight.jar\nfi\necho \"Saved as arclight.jar\"\n"
+    },
+    {
+      "type": "command",
+      "commands": [
+        "sh rename-arclight.sh"
+      ]
+    },
+    {
+      "type": "writefile",
+      "target": "PinNeoForge.java",
+      "text": "import java.io.InputStream;\nimport java.nio.charset.StandardCharsets;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.nio.file.StandardCopyOption;\nimport java.security.MessageDigest;\nimport java.util.HexFormat;\nimport java.util.zip.ZipEntry;\nimport java.util.zip.ZipFile;\nimport java.util.zip.ZipInputStream;\nimport java.util.zip.ZipOutputStream;\n\n/**\n * Unsupported pin of a custom NeoForge version under Arclight.\n * Records the NeoForge version baked into arclight.jar, optionally patches\n * META-INF/installer.json so Arclight will not reinstall its bundled version,\n * and applies the official FAQ args-file swap.\n */\npublic class PinNeoForge {\n    private static final Path JAR = Path.of(\"arclight.jar\");\n    private static final Path BUNDLED_RECORD = Path.of(\"arclight-bundled-neoforge.txt\");\n\n    public static void main(String[] args) throws Exception {\n        if (args.length < 1 || args[0].isBlank()) {\n            System.err.println(\"Usage: java PinNeoForge.java <neoforgeVersion>\");\n            System.exit(2);\n        }\n        String target = args[0].trim();\n        if (!Files.isRegularFile(JAR)) {\n            System.err.println(\"arclight.jar not found\");\n            System.exit(1);\n        }\n\n        byte[] originalJson = readZip(JAR, \"META-INF/installer.json\");\n        String json = new String(originalJson, StandardCharsets.UTF_8);\n        String bundledFromJar = extractJsonString(json, \"neoforge\");\n        String bundled = readBundledRecord();\n        if (bundled == null) {\n            bundled = bundledFromJar;\n            Files.writeString(BUNDLED_RECORD, bundled + System.lineSeparator());\n        }\n        System.out.println(\"Arclight originally bundled NeoForge \" + bundled + \" (installer.json currently \" + bundledFromJar + \")\");\n\n        Path installer = Path.of(\"neoforge-\" + target + \"-installer.jar\");\n        if (Files.isRegularFile(installer)) {\n            String sha1 = sha1(installer);\n            System.out.println(\"Target installer sha1: \" + sha1);\n            String patched = replaceJsonString(json, \"neoforge\", target);\n            patched = replaceJsonString(patched, \"neoforgeHash\", sha1);\n            if (!patched.equals(json)) {\n                replaceZipEntry(JAR, \"META-INF/installer.json\", patched.getBytes(StandardCharsets.UTF_8));\n                System.out.println(\"Patched arclight.jar installer.json to NeoForge \" + target);\n            } else {\n                System.out.println(\"installer.json already targets \" + target);\n            }\n        } else {\n            System.out.println(\"No neoforge-\" + target + \"-installer.jar; skipped jar patch\");\n        }\n\n        applyArgsSwap(bundled, target);\n    }\n\n    static String readBundledRecord() throws Exception {\n        if (!Files.isRegularFile(BUNDLED_RECORD)) {\n            return null;\n        }\n        String v = Files.readString(BUNDLED_RECORD).trim();\n        return v.isEmpty() ? null : v;\n    }\n\n    static void applyArgsSwap(String bundled, String target) throws Exception {\n        Path targetDir = Path.of(\"libraries/net/neoforged/neoforge/\" + target);\n        Path bundledDir = Path.of(\"libraries/net/neoforged/neoforge/\" + bundled);\n        int copied = 0;\n        for (String name : new String[] {\"unix_args.txt\", \"win_args.txt\"}) {\n            Path src = targetDir.resolve(name);\n            if (!Files.isRegularFile(src)) {\n                continue;\n            }\n            if (bundled.equals(target)) {\n                System.out.println(\"Bundled version already \" + target + \"; left \" + name + \" in place\");\n                continue;\n            }\n            Files.createDirectories(bundledDir);\n            Path dest = bundledDir.resolve(name);\n            Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);\n            System.out.println(\"Copied \" + src + \" -> \" + dest + \" (unsupported Arclight FAQ pin)\");\n            copied++;\n        }\n        if (!Files.isDirectory(targetDir) || copied == 0 && !bundled.equals(target)) {\n            if (!Files.isRegularFile(targetDir.resolve(\"unix_args.txt\"))\n                    && !Files.isRegularFile(targetDir.resolve(\"win_args.txt\"))) {\n                System.err.println(\"NeoForge \" + target + \" launch args were not found in \" + targetDir);\n                System.err.println(\"Re-run install so the NeoForge \" + target + \" installer can run.\");\n                System.exit(1);\n            }\n        }\n    }\n\n    static byte[] readZip(Path zip, String entry) throws Exception {\n        try (ZipFile zf = new ZipFile(zip.toFile())) {\n            ZipEntry e = zf.getEntry(entry);\n            if (e == null) {\n                throw new IllegalStateException(\"Missing \" + entry + \" in \" + zip);\n            }\n            try (InputStream in = zf.getInputStream(e)) {\n                return in.readAllBytes();\n            }\n        }\n    }\n\n    static void replaceZipEntry(Path zip, String entryName, byte[] data) throws Exception {\n        Path tmp = Path.of(zip.toString() + \".tmp\");\n        try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip));\n             ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(tmp))) {\n            ZipEntry e;\n            boolean replaced = false;\n            while ((e = in.getNextEntry()) != null) {\n                ZipEntry ne = new ZipEntry(e.getName());\n                ne.setTime(e.getTime());\n                out.putNextEntry(ne);\n                if (e.getName().equals(entryName)) {\n                    out.write(data);\n                    replaced = true;\n                } else {\n                    in.transferTo(out);\n                }\n                out.closeEntry();\n            }\n            if (!replaced) {\n                out.putNextEntry(new ZipEntry(entryName));\n                out.write(data);\n                out.closeEntry();\n            }\n        }\n        try {\n            Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);\n        } catch (Exception ex) {\n            Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING);\n        }\n    }\n\n    static String extractJsonString(String json, String key) {\n        String needle = \"\\\"\" + key + \"\\\":\\\"\";\n        int i = json.indexOf(needle);\n        if (i < 0) {\n            throw new IllegalStateException(\"Key not found: \" + key);\n        }\n        int start = i + needle.length();\n        int end = json.indexOf('\"', start);\n        return json.substring(start, end);\n    }\n\n    static String replaceJsonString(String json, String key, String value) {\n        String needle = \"\\\"\" + key + \"\\\":\\\"\";\n        int i = json.indexOf(needle);\n        if (i < 0) {\n            throw new IllegalStateException(\"Key not found: \" + key);\n        }\n        int start = i + needle.length();\n        int end = json.indexOf('\"', start);\n        return json.substring(0, start) + value + json.substring(end);\n    }\n\n    static String sha1(Path file) throws Exception {\n        MessageDigest md = MessageDigest.getInstance(\"SHA-1\");\n        md.update(Files.readAllBytes(file));\n        return HexFormat.of().formatHex(md.digest());\n    }\n}\n"
+    },
+    {
+      "type": "writefile",
+      "target": "pin-neoforge.sh",
+      "text": "#!/bin/sh\nset -e\nJAVA_BIN=\"${1:-java}\"\nVERSION=\"$2\"\nif [ -z \"$VERSION\" ]; then\n  echo \"Usage: sh pin-neoforge.sh <java> <neoforgeVersion>\" >&2\n  exit 2\nfi\nTARGET_DIR=\"libraries/net/neoforged/neoforge/$VERSION\"\nINST=\"neoforge-${VERSION}-installer.jar\"\nif [ ! -f \"$TARGET_DIR/unix_args.txt\" ] && [ ! -f \"$TARGET_DIR/win_args.txt\" ]; then\n  if [ ! -f \"$INST\" ]; then\n    echo \"Missing $INST and NeoForge $VERSION libraries.\" >&2\n    exit 1\n  fi\n  echo \"Installing NeoForge $VERSION with the official installer (unsupported Arclight pin)\"\n  \"$JAVA_BIN\" -jar \"$INST\" --installServer\nfi\n\"$JAVA_BIN\" PinNeoForge.java \"$VERSION\"\n"
+    },
+    {
+      "type": "writefile",
+      "target": "eula.txt",
+      "text": "eula=${eula}\n"
+    },
+    {
+      "type": "writefile",
+      "if": "!file_exists(\"server.properties\")",
+      "target": "server.properties",
+      "text": "server-ip=${ip}\nserver-port=${port}\nmotd=${motd}\n"
+    },
+    {
+      "type": "command",
+      "if": "env == 'host'",
+      "commands": [
+        "sh pin-neoforge.sh java${javaversion} ${neoforgeversion}"
+      ]
+    },
+    {
+      "type": "command",
+      "if": "env != 'host'",
+      "commands": [
+        "sh pin-neoforge.sh java ${neoforgeversion}"
+      ]
+    }
+  ],
+  "run": {
+    "command": [
+      {
+        "command": "java${javaversion} -Xms${memory}M -Xmx${memory}M -Dterminal.jline=false -Dterminal.ansi=true -Dlog4j2.formatMsgNoLookups=true -jar arclight.jar nogui",
+        "if": "env == 'host'"
+      },
+      {
+        "command": "java -Xms${memory}M -Xmx${memory}M -Dterminal.jline=false -Dterminal.ansi=true -Dlog4j2.formatMsgNoLookups=true -jar arclight.jar nogui"
+      }
+    ],
+    "stop": "stop",
+    "pre": [
+      {
+        "type": "writefile",
+        "target": "PinNeoForge.java",
+        "text": "import java.io.InputStream;\nimport java.nio.charset.StandardCharsets;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.nio.file.StandardCopyOption;\nimport java.security.MessageDigest;\nimport java.util.HexFormat;\nimport java.util.zip.ZipEntry;\nimport java.util.zip.ZipFile;\nimport java.util.zip.ZipInputStream;\nimport java.util.zip.ZipOutputStream;\n\n/**\n * Unsupported pin of a custom NeoForge version under Arclight.\n * Records the NeoForge version baked into arclight.jar, optionally patches\n * META-INF/installer.json so Arclight will not reinstall its bundled version,\n * and applies the official FAQ args-file swap.\n */\npublic class PinNeoForge {\n    private static final Path JAR = Path.of(\"arclight.jar\");\n    private static final Path BUNDLED_RECORD = Path.of(\"arclight-bundled-neoforge.txt\");\n\n    public static void main(String[] args) throws Exception {\n        if (args.length < 1 || args[0].isBlank()) {\n            System.err.println(\"Usage: java PinNeoForge.java <neoforgeVersion>\");\n            System.exit(2);\n        }\n        String target = args[0].trim();\n        if (!Files.isRegularFile(JAR)) {\n            System.err.println(\"arclight.jar not found\");\n            System.exit(1);\n        }\n\n        byte[] originalJson = readZip(JAR, \"META-INF/installer.json\");\n        String json = new String(originalJson, StandardCharsets.UTF_8);\n        String bundledFromJar = extractJsonString(json, \"neoforge\");\n        String bundled = readBundledRecord();\n        if (bundled == null) {\n            bundled = bundledFromJar;\n            Files.writeString(BUNDLED_RECORD, bundled + System.lineSeparator());\n        }\n        System.out.println(\"Arclight originally bundled NeoForge \" + bundled + \" (installer.json currently \" + bundledFromJar + \")\");\n\n        Path installer = Path.of(\"neoforge-\" + target + \"-installer.jar\");\n        if (Files.isRegularFile(installer)) {\n            String sha1 = sha1(installer);\n            System.out.println(\"Target installer sha1: \" + sha1);\n            String patched = replaceJsonString(json, \"neoforge\", target);\n            patched = replaceJsonString(patched, \"neoforgeHash\", sha1);\n            if (!patched.equals(json)) {\n                replaceZipEntry(JAR, \"META-INF/installer.json\", patched.getBytes(StandardCharsets.UTF_8));\n                System.out.println(\"Patched arclight.jar installer.json to NeoForge \" + target);\n            } else {\n                System.out.println(\"installer.json already targets \" + target);\n            }\n        } else {\n            System.out.println(\"No neoforge-\" + target + \"-installer.jar; skipped jar patch\");\n        }\n\n        applyArgsSwap(bundled, target);\n    }\n\n    static String readBundledRecord() throws Exception {\n        if (!Files.isRegularFile(BUNDLED_RECORD)) {\n            return null;\n        }\n        String v = Files.readString(BUNDLED_RECORD).trim();\n        return v.isEmpty() ? null : v;\n    }\n\n    static void applyArgsSwap(String bundled, String target) throws Exception {\n        Path targetDir = Path.of(\"libraries/net/neoforged/neoforge/\" + target);\n        Path bundledDir = Path.of(\"libraries/net/neoforged/neoforge/\" + bundled);\n        int copied = 0;\n        for (String name : new String[] {\"unix_args.txt\", \"win_args.txt\"}) {\n            Path src = targetDir.resolve(name);\n            if (!Files.isRegularFile(src)) {\n                continue;\n            }\n            if (bundled.equals(target)) {\n                System.out.println(\"Bundled version already \" + target + \"; left \" + name + \" in place\");\n                continue;\n            }\n            Files.createDirectories(bundledDir);\n            Path dest = bundledDir.resolve(name);\n            Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);\n            System.out.println(\"Copied \" + src + \" -> \" + dest + \" (unsupported Arclight FAQ pin)\");\n            copied++;\n        }\n        if (!Files.isDirectory(targetDir) || copied == 0 && !bundled.equals(target)) {\n            if (!Files.isRegularFile(targetDir.resolve(\"unix_args.txt\"))\n                    && !Files.isRegularFile(targetDir.resolve(\"win_args.txt\"))) {\n                System.err.println(\"NeoForge \" + target + \" launch args were not found in \" + targetDir);\n                System.err.println(\"Re-run install so the NeoForge \" + target + \" installer can run.\");\n                System.exit(1);\n            }\n        }\n    }\n\n    static byte[] readZip(Path zip, String entry) throws Exception {\n        try (ZipFile zf = new ZipFile(zip.toFile())) {\n            ZipEntry e = zf.getEntry(entry);\n            if (e == null) {\n                throw new IllegalStateException(\"Missing \" + entry + \" in \" + zip);\n            }\n            try (InputStream in = zf.getInputStream(e)) {\n                return in.readAllBytes();\n            }\n        }\n    }\n\n    static void replaceZipEntry(Path zip, String entryName, byte[] data) throws Exception {\n        Path tmp = Path.of(zip.toString() + \".tmp\");\n        try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip));\n             ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(tmp))) {\n            ZipEntry e;\n            boolean replaced = false;\n            while ((e = in.getNextEntry()) != null) {\n                ZipEntry ne = new ZipEntry(e.getName());\n                ne.setTime(e.getTime());\n                out.putNextEntry(ne);\n                if (e.getName().equals(entryName)) {\n                    out.write(data);\n                    replaced = true;\n                } else {\n                    in.transferTo(out);\n                }\n                out.closeEntry();\n            }\n            if (!replaced) {\n                out.putNextEntry(new ZipEntry(entryName));\n                out.write(data);\n                out.closeEntry();\n            }\n        }\n        try {\n            Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);\n        } catch (Exception ex) {\n            Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING);\n        }\n    }\n\n    static String extractJsonString(String json, String key) {\n        String needle = \"\\\"\" + key + \"\\\":\\\"\";\n        int i = json.indexOf(needle);\n        if (i < 0) {\n            throw new IllegalStateException(\"Key not found: \" + key);\n        }\n        int start = i + needle.length();\n        int end = json.indexOf('\"', start);\n        return json.substring(start, end);\n    }\n\n    static String replaceJsonString(String json, String key, String value) {\n        String needle = \"\\\"\" + key + \"\\\":\\\"\";\n        int i = json.indexOf(needle);\n        if (i < 0) {\n            throw new IllegalStateException(\"Key not found: \" + key);\n        }\n        int start = i + needle.length();\n        int end = json.indexOf('\"', start);\n        return json.substring(0, start) + value + json.substring(end);\n    }\n\n    static String sha1(Path file) throws Exception {\n        MessageDigest md = MessageDigest.getInstance(\"SHA-1\");\n        md.update(Files.readAllBytes(file));\n        return HexFormat.of().formatHex(md.digest());\n    }\n}\n"
+      },
+      {
+        "type": "writefile",
+        "target": "pin-neoforge.sh",
+        "text": "#!/bin/sh\nset -e\nJAVA_BIN=\"${1:-java}\"\nVERSION=\"$2\"\nif [ -z \"$VERSION\" ]; then\n  echo \"Usage: sh pin-neoforge.sh <java> <neoforgeVersion>\" >&2\n  exit 2\nfi\nTARGET_DIR=\"libraries/net/neoforged/neoforge/$VERSION\"\nINST=\"neoforge-${VERSION}-installer.jar\"\nif [ ! -f \"$TARGET_DIR/unix_args.txt\" ] && [ ! -f \"$TARGET_DIR/win_args.txt\" ]; then\n  if [ ! -f \"$INST\" ]; then\n    echo \"Missing $INST and NeoForge $VERSION libraries.\" >&2\n    exit 1\n  fi\n  echo \"Installing NeoForge $VERSION with the official installer (unsupported Arclight pin)\"\n  \"$JAVA_BIN\" -jar \"$INST\" --installServer\nfi\n\"$JAVA_BIN\" PinNeoForge.java \"$VERSION\"\n"
+      },
+      {
+        "type": "command",
+        "if": "env == 'host'",
+        "commands": [
+          "sh pin-neoforge.sh java${javaversion} ${neoforgeversion}"
+        ]
+      },
+      {
+        "type": "command",
+        "if": "env != 'host'",
+        "commands": [
+          "sh pin-neoforge.sh java ${neoforgeversion}"
+        ]
+      }
+    ],
+    "stdin": {
+      "type": "stdin"
+    },
+    "autostart": false,
+    "autorecover": false,
+    "autorestart": false
+  },
+  "environment": {
+    "type": "host"
+  },
+  "supportedEnvironments": [
+    {
+      "type": "host"
+    },
+    {
+      "type": "docker",
+      "image": "eclipse-temurin:${javaversion}",
+      "portBindings": [
+        "0.0.0.0:${port}:${port}/tcp"
+      ]
+    }
+  ],
+  "requirements": {},
+  "stats": {
+    "type": "jcmd"
+  },
+  "query": {
+    "type": "minecraft"
+  }
+}
